@@ -1,0 +1,38 @@
+[package]
+name = "alphamarkets"
+version = "0.2.3"
+description = "AlphaMarkets: panel de mercados en tiempo real"
+edition = "2021"
+
+[lib]
+name = "alphamarkets_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.23.1"
+futures-util = "0.3.34"
+reqwest = { version = "0.13.5", features = ["json", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.12", features = [] }
+tauri-plugin-notification = "2"
+tokio = { version = "1.54.1", features = ["sync", "time", "macros", "rt-multi-thread"] }
+tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[dev-dependencies]
+tempfile = "3.27.0"

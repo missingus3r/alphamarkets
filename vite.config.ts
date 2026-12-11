@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import solid from "@solidjs/vite-plugin";
 
 // Tauri expects a fixed port. 1440: AlphaTerm owns 1420 and AlphaDisk 1430.
 export default defineConfig({

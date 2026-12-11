@@ -7,7 +7,10 @@ import { daily, needDaily, quotes, selected, setAlertModal, setSelected, sortIds
 import { fullName, label } from "../symbols";
 
 function SignalCell(props: { id: string }) {
-  createEffect(() => needDaily(props.id));
+  createEffect(
+    () => props.id,
+    (id) => needDaily(id),
+  );
   const s = () => signal(daily[props.id]?.closes ?? [], quotes[props.id]?.price ?? null);
   const tip = () => {
     const v = s();
@@ -76,7 +79,7 @@ export function WatchlistView(props: { w: Widget }) {
           const q = () => quotes[id];
           return (
             <>
-              <div class="wl-row" classList={{ sel: selected() === id }} onClick={() => setSelected(id)} title={`${fullName(id, q())} · ${f.MARKET_LABEL[q()?.market ?? ""] ?? ""}`}>
+              <div class={["wl-row", { sel: selected() === id }]} onClick={() => setSelected(id)} title={`${fullName(id, q())} · ${f.MARKET_LABEL[q()?.market ?? ""] ?? ""}`}>
                 <span class="wl-sym">
                   <MarketDot q={q()} />
                   <b>{label(id)}</b>

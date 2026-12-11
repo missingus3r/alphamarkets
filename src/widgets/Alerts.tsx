@@ -1,5 +1,5 @@
 /** Alerts window: opened from the title bar or a list's bell (with that symbol already picked). */
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import { distancePct, KIND_LABEL, kindFor } from "../alertRules";
 import { parseAmount } from "../convert";
 import * as f from "../format";
@@ -9,19 +9,22 @@ import { addAlert, alertModal, alertText, quotes, setAlertModal, setState, state
 import { fullName, label } from "../symbols";
 
 function AlertForm(props: { symbol?: string }) {
-  const [symbol, setSymbol] = createSignal(props.symbol ?? "");
+  const [symbol, setSymbol] = createSignal(() => props.symbol ?? "");
   const [kind, setKind] = createSignal<AlertKind>("above");
   const [value, setValue] = createSignal("");
   const [note, setNote] = createSignal("");
   const isPct = () => kind() === "upPct" || kind() === "downPct";
   let input!: HTMLInputElement;
   // A symbol picked: start from its current price, so a small change makes the target.
+  // The compute reads the price too, but only a new symbol does something: a live price must not overwrite what
+  // is being typed.
   createEffect(
-    on(symbol, (s) => {
-      const p = quotes[s]?.price;
-      if (s && p != null && !isPct()) setValue(f.price(p).replace(/\./g, ""));
+    () => ({ s: symbol(), p: quotes[symbol()]?.price, pct: isPct() }),
+    ({ s, p, pct }, prev) => {
+      if (prev && prev.s === s) return;
+      if (s && p != null && !pct) setValue(f.price(p).replace(/\./g, ""));
       if (s) queueMicrotask(() => input?.focus());
-    }),
+    },
   );
   const create = () => {
     const v = parseAmount(value());
@@ -86,13 +89,21 @@ function AlertForm(props: { symbol?: string }) {
 export function AlertsModal() {
   const active = () => state.alerts.filter((a) => a.active);
   const fired = () => state.alerts.filter((a) => !a.active).sort((a, b) => (b.triggeredAt ?? 0) - (a.triggeredAt ?? 0));
-  const remove = (id: string) => setState("alerts", (l) => l.filter((a) => a.id !== id));
-  const rearm = (id: string) => setState("alerts", (a) => a.id === id, { active: true, triggeredAt: null, triggeredPrice: null });
+  const remove = (id: string) =>
+    setState((s) => {
+      const i = s.alerts.findIndex((a) => a.id === id);
+      if (i >= 0) s.alerts.splice(i, 1);
+    });
+  const rearm = (id: string) =>
+    setState((s) => {
+      const a = s.alerts.find((x) => x.id === id);
+      if (a) Object.assign(a, { active: true, triggeredAt: null, triggeredPrice: null });
+    });
   const close = () => setAlertModal(null);
-  onMount(() => {
+  onSettled(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", esc);
-    onCleanup(() => window.removeEventListener("keydown", esc));
+    return () => window.removeEventListener("keydown", esc);
   });
   return (
     <div class="modal-scrim" onClick={(e) => e.target === e.currentTarget && close()}>

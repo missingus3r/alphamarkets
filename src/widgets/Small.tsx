@@ -1,5 +1,5 @@
 /** The smaller widgets: big price tile, heatmap and the ticker tape. */
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import * as f from "../format";
 import type { Widget } from "../model";
 import { Change, DayRange, MarketDot, PriceText, Segmented, Slider, Spark, SymbolListEditor, SymbolPicker, Field, Toggle } from "../parts";
@@ -58,12 +58,16 @@ export function HeatmapView(props: { w: Widget }) {
   const by = () => props.w.config.sizeBy ?? "cap";
   const [box, setBox] = createSignal({ w: 0, h: 0 });
   let el!: HTMLDivElement;
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
-  createEffect(() => by() === "cap" && needCaps(ids()));
+  // The compute copies the list, so it tracks every symbol in it (not only the array).
+  createEffect(
+    () => (by() === "cap" ? [...ids()] : null),
+    (list) => void (list && needCaps(list)),
+  );
   const layout = createMemo(() =>
     heatLayout(
       ids().map((id) => ({ id, group: groupOf(id), value: sizeValue(id, by()).v })),
@@ -82,26 +86,26 @@ export function HeatmapView(props: { w: Widget }) {
   };
   return (
     <div class="heat" ref={el}>
-      <For each={layout().groups.filter((g) => g.titled)}>
+      {/* Keyed by name and id: each new layout is made of fresh objects, but a tile stays the same element (and
+          slides to its new place) while its symbol is in the widget. */}
+      <For each={layout().groups.filter((g) => g.titled)} keyed={(g) => g.name}>
         {(g) => (
-          <span class="heat-group" style={{ left: `${g.x}px`, top: `${g.y}px`, width: `${g.w}px` }}>
-            {g.name}
+          <span class="heat-group" style={{ left: `${g().x}px`, top: `${g().y}px`, width: `${g().w}px` }}>
+            {g().name}
           </span>
         )}
       </For>
-      <For each={rects()}>
-        {(r) => {
-          const id = r.id;
-          const q = () => quotes[id];
+      <For each={rects()} keyed={(r) => r.id}>
+        {(cur) => {
+          const id = () => cur().id;
+          const q = () => quotes[id()];
           const mix = () => Math.round(12 + strength(q()?.changePct) * 68);
           const side = () => (f.dir(q()?.changePct) === "down" ? "var(--down)" : f.dir(q()?.changePct) === "up" ? "var(--up)" : "var(--surface2)");
-          const cur = () => rects().find((x) => x.id === id) ?? r;
           const size = () => (cur().w < 46 || cur().h < 26 ? "xs" : cur().w < 84 || cur().h < 56 ? "s" : cur().w > 220 && cur().h > 140 ? "l" : "m");
           return (
             <button
               type="button"
-              class={`heat-tile ${size()}`}
-              classList={{ sel: selected() === id, guessed: info().get(id)?.guessed && by() === "cap" }}
+              class={["heat-tile", size(), { sel: selected() === id(), guessed: !!info().get(id())?.guessed && by() === "cap" }]}
               style={{
                 left: `${cur().x}px`,
                 top: `${cur().y}px`,
@@ -109,16 +113,16 @@ export function HeatmapView(props: { w: Widget }) {
                 height: `${cur().h}px`,
                 background: `color-mix(in oklab, ${side()} ${mix()}%, var(--surface2))`,
               }}
-              onClick={() => setSelected(id)}
-              title={`${fullName(id, q())}: ${f.price(q()?.price)} (${f.pct(q()?.changePct)})${sizeText(id)}`}
+              onClick={() => setSelected(id())}
+              title={`${fullName(id(), q())}: ${f.price(q()?.price)} (${f.pct(q()?.changePct)})${sizeText(id())}`}
             >
               <Show when={size() !== "xs"}>
-                <b>{label(id)}</b>
+                <b>{label(id())}</b>
                 <span class="num">{f.pct(q()?.changePct)}</span>
                 <Show when={size() !== "s"}>
                   <small class="num">{f.price(q()?.price)}</small>
                 </Show>
-                <Show when={size() !== "s" && info().get(id)?.guessed && by() === "cap"}>
+                <Show when={size() !== "s" && info().get(id())?.guessed && by() === "cap"}>
                   <small class="heat-note">sin valor de mercado</small>
                 </Show>
               </Show>

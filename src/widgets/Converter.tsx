@@ -1,5 +1,5 @@
 /** Calculator window: opened from the title bar; what was last picked stays in settings.calc. */
-import { For, onCleanup, onMount, Show } from "solid-js";
+import { For, onSettled, Show } from "solid-js";
 import { convertMoney, convertWeight, moneyUnits, parseAmount, WEIGHTS } from "../convert";
 import * as f from "../format";
 import type { Settings } from "../model";
@@ -12,7 +12,7 @@ const priced = (id: string) => !id.includes("^") && !id.endsWith("=X") && !id.in
 
 export function CalculatorModal() {
   const c = () => state.settings.calc;
-  const set = (patch: Partial<Settings["calc"]>) => setState("settings", "calc", patch);
+  const set = (patch: Partial<Settings["calc"]>) => setState((s) => void Object.assign(s.settings.calc, patch));
   const mode = () => c().mode;
   const units = () =>
     moneyUnits({
@@ -52,11 +52,12 @@ export function CalculatorModal() {
       <For each={["Monedas", "Metales", "Cripto y acciones"]}>
         {(g) => (
           <optgroup label={g}>
-            <For each={units().filter((u) => u.group === g)}>
+            {/* units() is rebuilt on every price tick: keyed by id so the options stay put. */}
+            <For each={units().filter((u) => u.group === g)} keyed={(u) => u.id}>
               {(u) => (
-                <option value={u.id} selected={u.id === cur()}>
-                  {u.label}
-                  {u.usd == null ? " (sin precio)" : ""}
+                <option value={u().id} selected={u().id === cur()}>
+                  {u().label}
+                  {u().usd == null ? " (sin precio)" : ""}
                 </option>
               )}
             </For>
@@ -66,12 +67,12 @@ export function CalculatorModal() {
     );
   const close = () => setCalcOpen(false);
   let input!: HTMLInputElement;
-  onMount(() => {
+  onSettled(() => {
     input.focus();
     input.select();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", esc);
-    onCleanup(() => window.removeEventListener("keydown", esc));
+    return () => window.removeEventListener("keydown", esc);
   });
   return (
     <div class="modal-scrim" onClick={(e) => e.target === e.currentTarget && close()}>

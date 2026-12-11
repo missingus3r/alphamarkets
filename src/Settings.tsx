@@ -1,4 +1,5 @@
-import { createSignal, For, type JSX, Show } from "solid-js";
+import { createSignal, For, reconcile, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "./api";
 import { DEFAULT_SETTINGS, defaultState, mergeState } from "./defaults";
 import * as f from "./format";
@@ -16,7 +17,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "data", label: "Panel y datos" },
 ];
 
-const set = <K extends keyof typeof state.settings>(k: K, v: (typeof state.settings)[K]) => setState("settings", k, v);
+const set = <K extends keyof typeof state.settings>(k: K, v: (typeof state.settings)[K]) => setState((s) => void (s.settings[k] = v));
 
 function Block(props: { title: string; note?: string; children: JSX.Element }) {
   return (
@@ -45,14 +46,12 @@ function Look() {
   const v = () => themeVars(state.settings);
   const pick = (id: string) => {
     const p = presetOf(id);
-    setState("settings", { theme: id, overrides: {}, fontUi: p.fontUi ?? DEFAULT_SETTINGS.fontUi, fontNum: p.fontNum ?? DEFAULT_SETTINGS.fontNum });
+    setState((s) => void Object.assign(s.settings, { theme: id, overrides: {}, fontUi: p.fontUi ?? DEFAULT_SETTINGS.fontUi, fontNum: p.fontNum ?? DEFAULT_SETTINGS.fontNum }));
   };
   const setColor = (k: keyof ThemeVars, val: string | undefined) =>
-    setState("settings", "overrides", (o) => {
-      const n = { ...o };
-      if (val == null) delete n[k];
-      else n[k] = val;
-      return n;
+    setState((s) => {
+      if (val == null) delete s.settings.overrides[k];
+      else s.settings.overrides[k] = val;
     });
   return (
     <>
@@ -60,7 +59,7 @@ function Look() {
         <div class="presets">
           <For each={PRESETS}>
             {(p) => (
-              <button type="button" class="preset" classList={{ on: state.settings.theme === p.id }} onClick={() => pick(p.id)} style={{ background: p.vars.bg, color: p.vars.text }}>
+              <button type="button" class={["preset", { on: state.settings.theme === p.id }]} onClick={() => pick(p.id)} style={{ background: p.vars.bg, color: p.vars.text }}>
                 <span class="preset-swatch" style={{ background: p.vars.surface }}>
                   <i style={{ background: p.vars.accent }} />
                   <i style={{ background: p.vars.up }} />
@@ -202,9 +201,11 @@ function Status(props: { s: FeedStatus | undefined }) {
 
 function Sources() {
   const s = () => state.settings.sources;
-  const setS = <K extends keyof typeof state.settings.sources>(k: K, v: (typeof state.settings.sources)[K]) => setState("settings", "sources", k, v);
+  const setS = <K extends keyof typeof state.settings.sources>(k: K, v: (typeof state.settings.sources)[K]) => setState((st) => void (st.settings.sources[k] = v));
   const st = (n: string) => feeds().find((x) => x.name === n);
   const [showKey, setShowKey] = createSignal(false);
+  // What is being typed, until it is committed on change: a re-run of the field's bindings must not erase it.
+  const [keyDraft, setKeyDraft] = createSignal(() => s().finnhubKey);
   const [testing, setTesting] = createSignal(false);
   const test = async () => {
     setTesting(true);
@@ -253,7 +254,14 @@ function Sources() {
           </div>
           <Field label="Clave">
             <span class="key-row">
-              <input type={showKey() ? "text" : "password"} value={s().finnhubKey} placeholder="Pegá la clave de finnhub.io" onChange={(e) => setS("finnhubKey", e.currentTarget.value.trim())} spellcheck={false} />
+              <input
+                type={showKey() ? "text" : "password"}
+                value={keyDraft()}
+                placeholder="Pegá la clave de finnhub.io"
+                onInput={(e) => setKeyDraft(e.currentTarget.value)}
+                onChange={(e) => setS("finnhubKey", e.currentTarget.value.trim())}
+                spellcheck="false"
+              />
               <button type="button" class="btn ghost" onClick={() => setShowKey(!showKey())}>
                 {showKey() ? "Ocultar" : "Ver"}
               </button>
@@ -319,10 +327,16 @@ function Sources() {
 // ── Monedas ────────────────────────────────────────────────────────────────────────────────────────────
 
 function Fx() {
+  const [time, setTime] = createSignal(() => state.settings.fx.openTime);
   return (
     <Block title="Monedas" note="El dólar, el euro, el real y el peso argentino cambian una vez por día: se piden al abrir la app y cada día hábil a la hora de apertura.">
       <Field label="Hora de apertura" note="Hora de Montevideo, de lunes a viernes">
-        <input type="time" value={state.settings.fx.openTime} onChange={(e) => setState("settings", "fx", "openTime", e.currentTarget.value || "10:00")} />
+        <input
+          type="time"
+          value={time()}
+          onInput={(e) => setTime(e.currentTarget.value)}
+          onChange={(e) => setState((s) => void (s.settings.fx.openTime = e.currentTarget.value || "10:00"))}
+        />
       </Field>
       <Field label="Dólar para pasar metales a pesos">
         <Segmented
@@ -331,7 +345,7 @@ function Fx() {
             { value: "venta", label: "Venta (DolarAPI)" },
             { value: "mid", label: "Medio (ER-API)" },
           ]}
-          onChange={(v) => setState("settings", "fx", "uyuRate", v)}
+          onChange={(v) => setState((s) => void (s.settings.fx.uyuRate = v))}
         />
       </Field>
       <button type="button" class="btn" onClick={refreshFx} disabled={fxLoading()}>
@@ -346,8 +360,8 @@ function Fx() {
 function AlertsSettings() {
   return (
     <Block title="Alertas" note="Una alerta suena una sola vez y queda en «Disparadas» hasta que la vuelvas a activar.">
-      <Toggle value={state.settings.alerts.sound} onChange={(v) => setState("settings", "alerts", "sound", v)} label="Sonido" />
-      <Toggle value={state.settings.alerts.notify} onChange={(v) => setState("settings", "alerts", "notify", v)} label="Aviso de Windows" note="Aparece aunque la ventana esté minimizada" />
+      <Toggle value={state.settings.alerts.sound} onChange={(v) => setState((s) => void (s.settings.alerts.sound = v))} label="Sonido" />
+      <Toggle value={state.settings.alerts.notify} onChange={(v) => setState((s) => void (s.settings.alerts.notify = v))} label="Aviso de Windows" note="Aparece aunque la ventana esté minimizada" />
       <button
         type="button"
         class="btn"
@@ -378,7 +392,7 @@ function Data() {
     try {
       const parsed = JSON.parse(text());
       if (!parsed || !Array.isArray(parsed.widgets)) throw new Error("no tiene widgets");
-      setState(mergeState(parsed));
+      setState(reconcile(mergeState(parsed)));
       setText("");
       toast("Panel importado.", "up");
     } catch (e) {
@@ -414,7 +428,7 @@ function Data() {
                 const d = defaultState();
                 d.alerts = state.alerts.slice();
                 d.settings.sources.finnhubKey = state.settings.sources.finnhubKey;
-                setState(d);
+                setState(reconcile(d));
                 setConfirmReset(false);
                 toast("Panel de fábrica restaurado.");
               }}
@@ -438,7 +452,7 @@ export function Settings() {
       <nav class="settings-nav">
         <For each={SECTIONS}>
           {(s) => (
-            <button type="button" classList={{ on: sec() === s.id }} onClick={() => setSec(s.id)}>
+            <button type="button" class={{ on: sec() === s.id }} onClick={() => setSec(s.id)}>
               {s.label}
             </button>
           )}

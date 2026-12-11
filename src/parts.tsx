@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { api } from "./api";
 import * as f from "./format";
 import type { Quote, SearchHit, SortBy } from "./model";
@@ -9,16 +10,15 @@ import { feedOf, fullName, label, SUGGESTIONS } from "./symbols";
 export function PriceText(props: { value: number | null | undefined; class?: string; digits?: number; prefix?: string }) {
   let el!: HTMLSpanElement;
   createEffect(
-    on(
-      () => props.value,
-      (v, prev) => {
-        if (!state.settings.flash || v == null || prev == null || v === prev) return;
-        el.classList.remove("flash-up", "flash-down");
-        void el.offsetWidth; // restart the animation
-        el.classList.add(v > prev ? "flash-up" : "flash-down");
-      },
-      { defer: true },
-    ),
+    () => ({ v: props.value, flash: state.settings.flash }),
+    ({ v, flash }, prev) => {
+      const p = prev?.v;
+      if (!flash || v == null || p == null || v === p) return;
+      el.classList.remove("flash-up", "flash-down");
+      void el.offsetWidth; // restart the animation
+      el.classList.add(v > p ? "flash-up" : "flash-down");
+    },
+    { defer: true },
   );
   return (
     <span ref={el} class={`num ${props.class ?? ""}`}>
@@ -43,7 +43,10 @@ export function MarketDot(props: { q: Quote | undefined }) {
 
 /** Intraday line from the 1-day history, with the live price as its last point. */
 export function Spark(props: { id: string; q: Quote | undefined; area?: boolean; class?: string }) {
-  createEffect(() => needSpark(props.id));
+  createEffect(
+    () => props.id,
+    (id) => needSpark(id),
+  );
   const geo = () => {
     const pts = (sparks[props.id]?.points ?? []).slice();
     const live = props.q?.price;
@@ -113,10 +116,10 @@ export function Toggle(props: { value: boolean; onChange: (v: boolean) => void; 
 
 export function Segmented<T extends string>(props: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; small?: boolean }) {
   return (
-    <div class="seg" classList={{ small: props.small }} role="radiogroup">
+    <div class={["seg", { small: props.small }]} role="radiogroup">
       <For each={props.options}>
         {(o) => (
-          <button type="button" role="radio" aria-checked={props.value === o.value} classList={{ on: props.value === o.value }} onClick={() => props.onChange(o.value)}>
+          <button type="button" role="radio" aria-checked={props.value === o.value ? "true" : "false"} class={{ on: props.value === o.value }} onClick={() => props.onChange(o.value)}>
             {o.label}
           </button>
         )}
@@ -155,7 +158,7 @@ export function SymbolPicker(props: { onPick: (id: string) => void; placeholder?
       }
     }, 280);
   };
-  onCleanup(() => clearTimeout(timer));
+  onSettled(() => () => clearTimeout(timer));
   const pick = (id: string) => {
     props.onPick(id);
     setQ("");
@@ -251,7 +254,7 @@ export function SymbolListEditor(props: { ids: string[]; onChange: (ids: string[
  * `first` picks the group it opens on.
  */
 export function AddSymbols(props: { ids: string[]; onChange: (ids: string[]) => void; first?: string; onClose: () => void }) {
-  const [group, setGroup] = createSignal(props.first ?? SUGGESTIONS[0].group);
+  const [group, setGroup] = createSignal(() => props.first ?? SUGGESTIONS[0].group);
   const toggle = (id: string) => props.onChange(props.ids.includes(id) ? props.ids.filter((x) => x !== id) : [...props.ids, id]);
   const extra = () => props.ids.filter((id) => !SUGGESTIONS.some((g) => g.ids.includes(id)));
   return (
@@ -266,7 +269,7 @@ export function AddSymbols(props: { ids: string[]; onChange: (ids: string[]) => 
       <div class="seg small addsym-groups">
         <For each={SUGGESTIONS}>
           {(g) => (
-            <button type="button" classList={{ on: group() === g.group }} onClick={() => setGroup(g.group)}>
+            <button type="button" class={{ on: group() === g.group }} onClick={() => setGroup(g.group)}>
               {g.group}
             </button>
           )}
@@ -275,7 +278,7 @@ export function AddSymbols(props: { ids: string[]; onChange: (ids: string[]) => 
       <div class="chips">
         <For each={SUGGESTIONS.find((g) => g.group === group())?.ids ?? []}>
           {(id) => (
-            <button type="button" class="chip" classList={{ on: props.ids.includes(id) }} onClick={() => toggle(id)} title={fullName(id)} aria-pressed={props.ids.includes(id)}>
+            <button type="button" class={["chip", { on: props.ids.includes(id) }]} onClick={() => toggle(id)} title={fullName(id)} aria-pressed={props.ids.includes(id) ? "true" : "false"}>
               {props.ids.includes(id) ? "✓ " : "+ "}
               {label(id)}
             </button>
@@ -302,12 +305,12 @@ export function AddSymbols(props: { ids: string[]; onChange: (ids: string[]) => 
 /** The list order menu of a card: a small popover under its button. */
 export function SortMenu(props: { value: SortBy | undefined; onChange: (v: SortBy) => void; onClose: () => void }) {
   let el!: HTMLDivElement;
-  onMount(() => {
+  onSettled(() => {
     const away = (e: PointerEvent) => !el.contains(e.target as Node) && !(e.target as Element).closest?.(".icon.sort") && props.onClose();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
     window.addEventListener("pointerdown", away);
     window.addEventListener("keydown", esc);
-    onCleanup(() => (window.removeEventListener("pointerdown", away), window.removeEventListener("keydown", esc)));
+    return () => (window.removeEventListener("pointerdown", away), window.removeEventListener("keydown", esc));
   });
   return (
     <div class="sort-menu" ref={el} role="menu" aria-label="Ordenar">
@@ -316,8 +319,8 @@ export function SortMenu(props: { value: SortBy | undefined; onChange: (v: SortB
           <button
             type="button"
             role="menuitemradio"
-            aria-checked={(props.value ?? "manual") === k}
-            classList={{ on: (props.value ?? "manual") === k }}
+            aria-checked={(props.value ?? "manual") === k ? "true" : "false"}
+            class={{ on: (props.value ?? "manual") === k }}
             onClick={() => (props.onChange(k), props.onClose())}
           >
             {SORT_LABEL[k]}

@@ -39,14 +39,14 @@ function AddMenu() {
   const add = (t: WidgetType) => {
     const k = WIDGET_KINDS[t];
     const spot = findSpot(state.widgets, k.w, k.h);
-    setState("widgets", (l) => [...l, newWidget(t, spot.x, spot.y)]);
+    setState((s) => void s.widgets.push(newWidget(t, spot.x, spot.y)));
     setOpen(false);
     setPage("panel");
     requestAnimationFrame(() => document.querySelector(".card:last-of-type")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
   };
   return (
     <div class="menu-wrap">
-      <button type="button" class="btn primary" onClick={() => setOpen(!open())} aria-expanded={open()}>
+      <button type="button" class="btn primary" onClick={() => setOpen(!open())} aria-expanded={open() ? "true" : "false"}>
         + Agregar widget
       </button>
       <Show when={open()}>
@@ -78,10 +78,10 @@ export function TitleBar() {
         AlphaMarkets
       </span>
       <nav class="tabs">
-        <button type="button" classList={{ on: page() === "panel" }} onClick={() => setPage("panel")}>
+        <button type="button" class={{ on: page() === "panel" }} onClick={() => setPage("panel")}>
           Panel
         </button>
-        <button type="button" classList={{ on: page() === "settings" }} onClick={() => setPage("settings")}>
+        <button type="button" class={{ on: page() === "settings" }} onClick={() => setPage("settings")}>
           Ajustes
         </button>
       </nav>
@@ -89,22 +89,22 @@ export function TitleBar() {
         <span class="clock num" data-tauri-drag-region title="Hora de Montevideo">
           {new Date(now()).toLocaleTimeString("es-UY", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })}
         </span>
-        <span class="market" classList={{ open: ny().open }} data-tauri-drag-region>
+        <span class={["market", { open: ny().open }]} data-tauri-drag-region>
           <i />
           {ny().label}
         </span>
         <span class="feeds" title="Fuentes de datos: tocá para ver el detalle" onClick={() => setPage("settings")}>
-          <For each={feeds().filter((x) => x.state !== "off")}>
+          <For each={feeds().filter((x) => x.state !== "off")} keyed={(s) => s.name}>
             {(s) => (
-              <span class={`feed ${s.state}`} title={`${FEED_NAMES[s.name]}: ${STATE_LABEL[s.state]} · ${s.symbols} símbolos · último dato ${f.ago(s.lastMsg, now())}${s.error ? `\n${s.error}` : ""}`}>
+              <span class={`feed ${s().state}`} title={`${FEED_NAMES[s().name]}: ${STATE_LABEL[s().state]} · ${s().symbols} símbolos · último dato ${f.ago(s().lastMsg, now())}${s().error ? `\n${s().error}` : ""}`}>
                 <i />
-                {FEED_NAMES[s.name]}
+                {FEED_NAMES[s().name]}
               </span>
             )}
           </For>
         </span>
       </div>
-      <button type="button" class="btn ghost alerts-btn" classList={{ on: calcOpen() }} title="Pasar entre dólares, pesos, cripto, gramos y onzas" onClick={() => setCalcOpen(!calcOpen())}>
+      <button type="button" class={["btn ghost alerts-btn", { on: calcOpen() }]} title="Pasar entre dólares, pesos, cripto, gramos y onzas" onClick={() => setCalcOpen(!calcOpen())}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <rect x="3" y="1.5" width="10" height="13" rx="1.5" />
           <path d="M5.5 4.5h5M5.5 8h1M9.5 8h1M5.5 11h1M9.5 11h1" />
@@ -131,10 +131,9 @@ export function TitleBar() {
       <Show when={page() === "panel"}>
         <button
           type="button"
-          class="btn ghost lock"
-          classList={{ on: state.settings.locked }}
+          class={["btn ghost lock", { on: state.settings.locked }]}
           title={state.settings.locked ? "El panel está fijo: tocá para poder mover y agrandar widgets" : "Fijar el panel para no mover nada sin querer"}
-          onClick={() => setState("settings", "locked", !state.settings.locked)}
+          onClick={() => setState((s) => void (s.settings.locked = !s.settings.locked))}
         >
           {state.settings.locked ? "Desbloquear" : "Bloquear"}
         </button>

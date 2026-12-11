@@ -42,7 +42,7 @@ export function MetalsView(props: { w: Widget }) {
         {(id) => {
           const q = () => quotes[id];
           return (
-            <div class="metal-row" classList={{ sel: selected() === id }} onClick={() => setSelected(id)} title={fullName(id, q())}>
+            <div class={["metal-row", { sel: selected() === id }]} onClick={() => setSelected(id)} title={fullName(id, q())}>
               <span class="wl-sym">
                 <MarketDot q={q()} />
                 <b>{label(id)}</b>

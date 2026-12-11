@@ -55,7 +55,7 @@ export function FxView(props: { w: Widget }) {
             {d()?.dolarapiError ? "DolarAPI no respondió · " : ""}Actualizado {f.dayTime(d()!.fetchedAt)} · próxima {f.dayTime(next())}
           </span>
         </Show>
-        <button type="button" class="icon" title="Actualizar ahora" onClick={refreshFx} classList={{ spin: fxLoading() }}>
+        <button type="button" class={["icon", { spin: fxLoading() }]} title="Actualizar ahora" onClick={refreshFx}>
           ↻
         </button>
       </div>

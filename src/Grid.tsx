@@ -1,5 +1,5 @@
-import { createSignal, For, type JSX, onCleanup, onMount, Show } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { createSignal, For, onSettled, Show } from "solid-js";
+import { dynamic, type JSX } from "@solidjs/web";
 import { WIDGET_KINDS } from "./defaults";
 import { type Box, bottom, clamp, COLS, settle } from "./layout";
 import type { Widget, WidgetType } from "./model";
@@ -41,6 +41,8 @@ function Card(props: { w: Widget; style: JSX.CSSProperties; dragging: boolean; o
   const sortable = () => ["watchlist", "metals", "ticker"].includes(props.w.type);
   const sortNote: Record<string, string> = { cap: "por valor", price: "por precio", up: "más suba", down: "más baja" };
   const v = () => VIEWS[props.w.type];
+  const View = dynamic(() => v().view);
+  const Config = dynamic(() => v().config);
   /** Widgets with a list of symbols get the "+" button. */
   const listy = () => ["watchlist", "metals", "heatmap", "ticker"].includes(props.w.type);
   const firstGroup = () => (props.w.type === "metals" ? "Metales" : /cripto/i.test(props.w.title) ? "Cripto" : undefined);
@@ -50,8 +52,7 @@ function Card(props: { w: Widget; style: JSX.CSSProperties; dragging: boolean; o
   };
   return (
     <section
-      class={`card type-${props.w.type}`}
-      classList={{ dragging: props.dragging, bare: !!v().bare, locked: state.settings.locked }}
+      class={["card", `type-${props.w.type}`, { dragging: props.dragging, bare: !!v().bare, locked: state.settings.locked }]}
       style={{ ...props.style, ...(props.w.accent ? { "--accent": props.w.accent } : {}) }}
     >
       <header class="card-head" onPointerDown={grab}>
@@ -63,18 +64,18 @@ function Card(props: { w: Widget; style: JSX.CSSProperties; dragging: boolean; o
         </h2>
         <span class="card-tools">
           <Show when={sortable()}>
-            <button type="button" class="icon sort" title="Ordenar la lista" aria-haspopup="menu" classList={{ on: sorting() }} onClick={() => setSorting(!sorting())}>
+            <button type="button" class={["icon sort", { on: sorting() }]} title="Ordenar la lista" aria-haspopup="menu" onClick={() => setSorting(!sorting())}>
               <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
                 <path d="M5 2.5v11M2.5 11 5 13.5 7.5 11M11 13.5v-11M8.5 5 11 2.5 13.5 5" />
               </svg>
             </button>
           </Show>
           <Show when={listy()}>
-            <button type="button" class="icon add" title="Agregar o quitar símbolos" classList={{ on: adding() }} onClick={() => (setAdding(!adding()), setOpen(false))}>
+            <button type="button" class={["icon add", { on: adding() }]} title="Agregar o quitar símbolos" onClick={() => (setAdding(!adding()), setOpen(false))}>
               +
             </button>
           </Show>
-          <button type="button" class="icon" title="Configurar este widget" classList={{ on: open() }} onClick={() => (setOpen(!open()), setAdding(false))}>
+          <button type="button" class={["icon", { on: open() }]} title="Configurar este widget" onClick={() => (setOpen(!open()), setAdding(false))}>
             <svg viewBox="0 0 16 16" width="13" height="13">
               <path d="M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8zM6.9 1h2.2l.4 1.8 1.3.6 1.6-1 1.6 1.6-1 1.6.6 1.3 1.8.4v2.2l-1.8.4-.6 1.3 1 1.6-1.6 1.6-1.6-1-1.3.6-.4 1.8H6.9l-.4-1.8-1.3-.6-1.6 1-1.6-1.6 1-1.6-.6-1.3L1 9.1V6.9l1.8-.4.6-1.3-1-1.6 1.6-1.6 1.6 1 1.3-.6z" />
             </svg>
@@ -90,7 +91,7 @@ function Card(props: { w: Widget; style: JSX.CSSProperties; dragging: boolean; o
         <SortMenu value={props.w.config.sort} onChange={(sort) => updateWidget(props.w.id, { config: { sort } })} onClose={() => setSorting(false)} />
       </Show>
       <div class="card-body">
-        <Dynamic component={v().view} w={props.w} />
+        <View w={props.w} />
       </div>
       <Show when={adding()}>
         <div class="card-cfg">
@@ -119,7 +120,7 @@ function Card(props: { w: Widget; style: JSX.CSSProperties; dragging: boolean; o
             </span>
           </Field>
           <Show when={v().config}>
-            <Dynamic component={v().config!} w={props.w} />
+            <Config w={props.w} />
           </Show>
         </div>
       </Show>
@@ -134,10 +135,10 @@ export function Grid() {
   let host!: HTMLDivElement;
   const [width, setWidth] = createSignal(1200);
   const [drag, setDrag] = createSignal<Drag | null>(null);
-  onMount(() => {
+  onSettled(() => {
     const ro = new ResizeObserver(() => setWidth(host.clientWidth));
     ro.observe(host);
-    onCleanup(() => ro.disconnect());
+    return () => ro.disconnect();
   });
   const gap = () => state.settings.gap;
   const rowH = () => state.settings.rowHeight;
@@ -196,7 +197,13 @@ export function Grid() {
         state.widgets.map(({ id, x, y, w, h }) => ({ id, x, y, w, h })),
         d,
       );
-      setState("widgets", (l) => l.map((w) => ({ ...w, ...placed.find((b) => b.id === w.id)! })));
+      // In place: the widgets keep their identity, so no card (or chart) is rebuilt by a move.
+      setState((s) => {
+        for (const w of s.widgets) {
+          const b = placed.find((x) => x.id === w.id);
+          if (b) Object.assign(w, { x: b.x, y: b.y, w: b.w, h: b.h });
+        }
+      });
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -222,7 +229,7 @@ export function Grid() {
 
   return (
     <div class="grid-scroll">
-      <div class="grid" ref={host} style={{ height: `${height()}px`, "--row": `${rowH() + gap()}px`, "--colw": `${colW() + gap()}px` }} classList={{ active: !!drag() }}>
+      <div class={["grid", { active: !!drag() }]} ref={host} style={{ height: `${height()}px`, "--row": `${rowH() + gap()}px`, "--colw": `${colW() + gap()}px` }}>
         <Show when={drag()}>{(d) => <div class="placeholder" style={px(boxOf(d().id))} />}</Show>
         <For each={state.widgets}>{(w) => <Card w={w} style={styleOf(w)} dragging={drag()?.id === w.id} onGrab={(e, m) => grab(w, e, m)} />}</For>
         <Show when={!state.widgets.length}>

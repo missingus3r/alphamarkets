@@ -2,7 +2,8 @@
 
 Panel de mercados en tiempo real para Windows: cripto, acciones, ETFs, metales y monedas en pesos uruguayos, en
 widgets que se mueven y se agrandan, con temas, alertas de precio y señales técnicas (RSI y media de 50 días).
-Mismo stack que AlphaTerm y AlphaDisk: Tauri 2 + Rust + SolidJS + Vite. Solo en español (sin i18n, a pedido del
+Mismo stack que AlphaTerm y AlphaDisk: Tauri 2 + Rust + Solid 2 (`solid-js` + `@solidjs/web`, plugin
+`@solidjs/vite-plugin`) + Vite. Solo en español (sin i18n, a pedido del
 usuario). Para qué es: ver todo en vivo y decidir cuándo comprar y vender.
 
 ## Cómo está armado
@@ -83,7 +84,8 @@ usuario). Para qué es: ver todo en vivo y decidir cuándo comprar y vender.
   (grilla, indicadores, alertas, horario de monedas, calculadora, treemap). Tipos: `npx tsc --noEmit`.
 - Desarrollo: `npx tauri dev -- -- --cdp-port 9341`. Vite usa el puerto fijo **1440** (AlphaTerm 1420, AlphaDisk 1430).
   Con CDP: `node scripts/cdp.mjs shot <png>` y `node scripts/cdp.mjs eval "<js>"`; en desarrollo
-  `window.__am = { state, setState }` deja leer y cambiar el estado desde ahí.
+  `window.__am = { state, setState }` deja leer y cambiar el estado desde ahí (`setState(s => { s.x = … })`: en
+  Solid 2 el setter recibe un borrador, no hay setters por ruta).
 - Versión instalada: `build-release.bat` (CRLF) = `npx tauri build --no-bundle` + `node scripts/install.mjs`: copia el
   exe a `%LOCALAPPDATA%\AlphaMarkets\versiones\<v>` y crea/actualiza el acceso directo «AlphaMarkets <v>» del
   escritorio (y los anclados a la barra). No borra versiones viejas. El panel vive aparte (state.json), así que
@@ -99,7 +101,19 @@ usuario). Para qué es: ver todo en vivo y decidir cuándo comprar y vender.
   respaldado por oro físico); los futuros (`GC=F`, `SI=F`, …) cotizan casi 24 h de domingo a viernes.
 - El cobre (`HG=F`) cotiza por libra, los demás metales por onza troy: `GRAMS_PER_UNIT` en `symbols.ts`.
 - `<select value={…}>` con opciones de un `<For>` no queda elegido (Solid pone el valor antes de que existan las
-  opciones): marcar `selected` en cada `<option>`.
+  opciones): marcar `selected` en cada `<option>`. Si la lista se rearma en cada tick (la calculadora), `keyed` por
+  id para que las opciones no se recreen.
+- Solid 2: una escritura se ve recién al terminar la tanda (microtarea) o tras `flush()`; por eso `onQuotes` hace
+  `flush()` antes de revisar alertas y el gráfico guarda las velas en una variable común además de la señal.
+- Solid 2: en `createEffect(calculo, aplicar)` todo lo reactivo se lee en `calculo`; leer el estado dentro de
+  `aplicar` da el aviso STRICT_READ_UNTRACKED. Los efectos no comparan valores: comparar con `prev` en `aplicar`.
+  El tema va en un `createRenderEffect` (corre antes que los efectos comunes) para que el gráfico, al rearmarse,
+  lea los colores nuevos.
+- Solid 2 avisa (IMMUTABLE_UPDATE_IN_STORE) si se reemplaza un objeto o arreglo del store por una copia: cambiar el
+  borrador en el lugar (`assignInPlace`/`putEntry` en `store.ts`). Volver al panel de fábrica o importar uno sí
+  reemplaza los widgets (ids nuevos) y ese aviso ahí es esperado.
+- Solid 2: en `<For keyed={…}>` el hijo recibe un accesor (`u()`); `aria-*` booleanos van como `"true"`/`"false"`
+  (un `false` saca el atributo).
 - lightweight-charts dibuja en UTC: `chartTime` (Chart.tsx) corre las velas intradía a la hora de la PC; las
   diarias no (su fecha es el día). Al recargar el historial (cada 5 min) se conservan las velas en vivo más nuevas
   que lo que trae la fuente.

@@ -3,8 +3,7 @@
  * off them (sparklines, daily closes for the signals, UYU rates).
  */
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
-import { createStore, unwrap } from "solid-js/store";
+import { createEffect, createRoot, createSignal, createStore, flush, reconcile, snapshot } from "solid-js";
 import { fires, KIND_LABEL } from "./alertRules";
 import { api, type FxData } from "./api";
 import { defaultState, mergeState, uid } from "./defaults";
@@ -43,12 +42,22 @@ export function toast(text: string, kind: Toast["kind"] = "info", ms = 5000) {
 
 // ── Widgets ────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Changes a widget in place (same object, so its view is not rebuilt); `config` merges key by key. */
 export function updateWidget(id: string, patch: Partial<Widget>) {
-  setState("widgets", (w) => w.id === id, (w) => ({ ...w, ...patch, config: { ...w.config, ...(patch.config ?? {}) } }));
+  setState((s) => {
+    const w = s.widgets.find((x) => x.id === id);
+    if (!w) return;
+    const { config, ...rest } = patch;
+    Object.assign(w, rest);
+    if (config) assignInPlace(w.config, config);
+  });
 }
 
 export function removeWidget(id: string) {
-  setState("widgets", (l) => l.filter((w) => w.id !== id));
+  setState((s) => {
+    const i = s.widgets.findIndex((w) => w.id === id);
+    if (i >= 0) s.widgets.splice(i, 1);
+  });
 }
 
 /** Every symbol something on screen (or an alert) needs. */
@@ -68,8 +77,25 @@ export function watchedIds(): string[] {
 
 // ── Sparklines and daily closes ───────────────────────────────────────────────────────────────────────
 
-export const [sparks, setSparks] = createStore<Record<string, { at: number; points: number[] }>>({});
-export const [daily, setDaily] = createStore<Record<string, { at: number; closes: number[] }>>({});
+export const [sparks, setSparks] = createStore<Record<string, { points: number[] }>>({});
+export const [daily, setDaily] = createStore<Record<string, { closes: number[] }>>({});
+
+/** Object.assign on a store draft, but arrays are rewritten in place: Solid 2 wants the same array, not a copy. */
+function assignInPlace<T extends object>(target: T, patch: Partial<T>) {
+  for (const [k, v] of Object.entries(patch)) {
+    const cur = (target as Record<string, unknown>)[k];
+    if (Array.isArray(cur) && Array.isArray(v)) {
+      if (cur.length !== v.length || cur.some((x, i) => x !== v[i])) cur.splice(0, cur.length, ...v);
+    } else (target as Record<string, unknown>)[k] = v;
+  }
+}
+
+/** Sets an entry of a keyed store, keeping the entry object when there is one (only the fields that changed notify). */
+function putEntry<T extends object>(s: Record<string, T>, id: string, v: T) {
+  const cur = s[id];
+  if (cur) assignInPlace(cur, v);
+  else s[id] = v;
+}
 
 const queue: (() => Promise<void>)[] = [];
 let busy = 0;
@@ -88,62 +114,62 @@ function pump() {
   }
 }
 
+/**
+ * When each cached thing was last fetched, by `<kind>:<id>`. Plain data, not a store: the `need*` helpers run from
+ * effect callbacks, where a reactive read would not update anyway (and Solid warns about it).
+ */
+const fetchedAt = new Map<string, number>();
 const pending = new Set<string>();
 const SPARK_TTL = 5 * 60_000;
 const DAILY_TTL = 60 * 60_000;
+const ATH_TTL = 6 * 3600_000;
+const CAPS_TTL = 6 * 3600_000;
+const fresh = (key: string, ttl: number) => Date.now() - (fetchedAt.get(key) ?? -Infinity) < ttl;
 
-export function needSpark(id: string) {
-  const key = `s:${id}`;
-  const s = sparks[id];
-  if (pending.has(key) || (s && Date.now() - s.at < SPARK_TTL)) return;
+/** Runs `job` through the queue unless `key` is fresh or already on its way. */
+function fetchOnce(key: string, ttl: number, job: () => Promise<void>) {
+  if (pending.has(key) || fresh(key, ttl)) return;
   pending.add(key);
   enqueue(async () => {
     try {
-      const c = await api.history(id, "1d");
-      setSparks(id, { at: Date.now(), points: c.map((x) => x.c) });
-    } catch {
-      setSparks(id, { at: Date.now(), points: [] });
+      await job();
     } finally {
+      fetchedAt.set(key, Date.now());
       pending.delete(key);
     }
+  });
+}
+
+export function needSpark(id: string) {
+  fetchOnce(`s:${id}`, SPARK_TTL, async () => {
+    const points = await api.history(id, "1d").then((c) => c.map((x) => x.c), () => [] as number[]);
+    setSparks((s) => putEntry(s, id, { points }));
   });
 }
 
 export function needDaily(id: string) {
-  const key = `d:${id}`;
-  const d = daily[id];
-  if (pending.has(key) || (d && Date.now() - d.at < DAILY_TTL)) return;
-  pending.add(key);
-  enqueue(async () => {
-    try {
-      const c = await api.history(id, "6mo");
-      setDaily(id, { at: Date.now(), closes: c.map((x) => x.c) });
-    } catch {
-      setDaily(id, { at: Date.now(), closes: [] });
-    } finally {
-      pending.delete(key);
-    }
+  fetchOnce(`d:${id}`, DAILY_TTL, async () => {
+    const closes = await api.history(id, "6mo").then((c) => c.map((x) => x.c), () => [] as number[]);
+    setDaily((s) => putEntry(s, id, { closes }));
   });
 }
 
 /** All-time high (highest high of the whole history) per symbol, refreshed every 6 h. */
-export const [aths, setAths] = createStore<Record<string, { at: number; high: number | null; when: number | null }>>({});
+export const [aths, setAths] = createStore<Record<string, { high: number | null; when: number | null }>>({});
 export function needAth(id: string) {
-  const key = `a:${id}`;
-  const a = aths[id];
-  if (pending.has(key) || (a && Date.now() - a.at < 6 * 3600_000)) return;
-  pending.add(key);
-  enqueue(async () => {
+  fetchOnce(`a:${id}`, ATH_TTL, async () => {
+    let high: number | null = null;
+    let when: number | null = null;
     try {
       const c = await api.history(id, "max");
       let best: { h: number; t: number } | null = null;
       for (const x of c) if (!best || x.h > best.h) best = { h: x.h, t: x.t };
-      setAths(id, { at: Date.now(), high: best?.h ?? null, when: best ? best.t * 1000 : null });
+      high = best?.h ?? null;
+      when = best ? best.t * 1000 : null;
     } catch {
-      setAths(id, { at: Date.now(), high: null, when: null });
-    } finally {
-      pending.delete(key);
+      /* no history: no line */
     }
+    setAths((s) => putEntry(s, id, { high, when }));
   });
 }
 
@@ -159,24 +185,27 @@ export function athOf(id: string): { high: number; when: number | null; live: bo
 }
 
 /** Market value per symbol (heatmap sizes), refreshed every 6 h; ids without one stay null. */
-export const [caps, setCaps] = createStore<Record<string, { at: number; v: number | null }>>({});
+export const [caps, setCaps] = createStore<Record<string, { v: number | null }>>({});
 let capsTimer: number | undefined;
 const capsWanted = new Set<string>();
-export function needCaps(ids: string[]) {
-  for (const id of ids) {
-    const c = caps[id];
-    if (!c || Date.now() - c.at > 6 * 3600_000) capsWanted.add(id);
-  }
+export function needCaps(ids: readonly string[]) {
+  for (const id of ids) if (!fresh(`c:${id}`, CAPS_TTL)) capsWanted.add(id);
   if (!capsWanted.size || capsTimer) return;
   capsTimer = window.setTimeout(async () => {
     const list = [...capsWanted];
     capsWanted.clear();
     try {
       const got = await api.marketCaps(list);
-      for (const id of list) setCaps(id, { at: Date.now(), v: got[id] ?? null });
+      for (const id of list) fetchedAt.set(`c:${id}`, Date.now());
+      setCaps((s) => {
+        for (const id of list) putEntry(s, id, { v: got[id] ?? null });
+      });
     } catch {
-      // Try again in 10 min, not on every repaint.
-      for (const id of list) setCaps(id, { at: Date.now() - 6 * 3600_000 + 600_000, v: caps[id]?.v ?? null });
+      // Try again in 10 min, not on every repaint; what was known stays.
+      for (const id of list) fetchedAt.set(`c:${id}`, Date.now() - CAPS_TTL + 600_000);
+      setCaps((s) => {
+        for (const id of list) if (!s[id]) s[id] = { v: null };
+      });
     } finally {
       capsTimer = undefined;
     }
@@ -229,14 +258,19 @@ export function sortIds(ids: string[], by: SortBy | undefined): string[] {
 export const [fx, setFx] = createSignal<FxData | null>(null);
 export const [fxLoading, setFxLoading] = createSignal(false);
 
+// A plain flag besides the signal: a signal read right after its write still returns the old value.
+let fxBusy = false;
 export async function refreshFx() {
-  if (fxLoading()) return;
+  if (fxBusy) return;
+  fxBusy = true;
   setFxLoading(true);
   try {
-    setFx(await api.fx());
+    const d = await api.fx();
+    setFx(() => d);
   } catch (e) {
     toast(`No se pudieron traer las monedas: ${e}`, "error");
   } finally {
+    fxBusy = false;
     setFxLoading(false);
   }
 }
@@ -293,7 +327,7 @@ function checkAlerts(changed: Quote[]) {
     if (!a.active || !ids.has(a.symbol)) return;
     const q = quotes[a.symbol];
     if (!fires(a, q)) return;
-    setState("alerts", i, { active: false, triggeredAt: Date.now(), triggeredPrice: q.price });
+    setState((s) => void Object.assign(s.alerts[i], { active: false, triggeredAt: Date.now(), triggeredPrice: q.price }));
     const up = a.kind === "above" || a.kind === "upPct";
     const text = `${label(a.symbol)} ${up ? "llegó a" : "bajó a"} ${f.price(q.price)} (${f.pct(q.changePct)} hoy)`;
     toast(text, up ? "up" : "down", 12000);
@@ -303,22 +337,32 @@ function checkAlerts(changed: Quote[]) {
 }
 
 export function addAlert(a: Omit<Alert, "id" | "createdAt" | "triggeredAt" | "triggeredPrice" | "active">) {
-  setState("alerts", (l) => [...l, { ...a, id: uid(), createdAt: Date.now(), triggeredAt: null, triggeredPrice: null, active: true }]);
+  setState((s) => void s.alerts.push({ ...a, id: uid(), createdAt: Date.now(), triggeredAt: null, triggeredPrice: null, active: true }));
 }
 
 // ── Startup ────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Merges each quote into the one already there, so only the fields that changed notify. */
+function putQuotes(list: Quote[]) {
+  setQuotes((s) => {
+    for (const q of list) putEntry(s, q.id, q);
+  });
+}
+
 export async function start() {
   try {
     const raw = await api.loadState();
-    setState(mergeState(raw ? JSON.parse(raw) : null));
+    // Reconciled into the store (widgets and alerts by id): only what differs from the defaults notifies.
+    setState(reconcile(mergeState(raw ? JSON.parse(raw) : null)));
   } catch (e) {
     toast(`No se pudo leer el estado guardado; arranco con el panel de fábrica. (${e})`, "error", 10000);
   }
   const first = await api.quotes().catch(() => [] as Quote[]);
-  batch(() => first.forEach((q) => setQuotes(q.id, q)));
+  putQuotes(first);
   await api.onQuotes((list) => {
-    batch(() => list.forEach((q) => setQuotes(q.id, q)));
+    putQuotes(list);
+    // Writes show up after the batch flushes: the alerts must see the prices that just arrived.
+    flush();
     checkAlerts(list);
   });
   await api.onFeedStatus(setFeeds);
@@ -329,31 +373,33 @@ export async function start() {
     // Saves half a second after the last change.
     let timer: number | undefined;
     createEffect(
-      on(
-        () => JSON.stringify(state),
-        (json) => {
-          clearTimeout(timer);
-          timer = window.setTimeout(() => api.saveState(json).catch((e) => toast(`No se pudo guardar: ${e}`, "error")), 500);
-        },
-        { defer: true },
-      ),
+      () => JSON.stringify(state),
+      (json) => {
+        clearTimeout(timer);
+        timer = window.setTimeout(() => api.saveState(json).catch((e) => toast(`No se pudo guardar: ${e}`, "error")), 500);
+      },
+      { defer: true },
     );
 
     // The feeds follow the symbols on screen and the source settings.
     let cfgTimer: number | undefined;
     let known = new Set<string>();
-    createEffect(() => {
-      const ids = watchedIds();
-      const s = state.settings.sources;
-      const cfg = { ids, finnhubKey: s.finnhubKey, stockStream: s.stockStream, pollSecs: s.pollSecs, binance: s.binance, yahoo: s.yahoo };
-      clearTimeout(cfgTimer);
-      cfgTimer = window.setTimeout(() => {
+    createEffect(
+      () => {
+        const s = state.settings.sources;
+        return { ids: watchedIds(), finnhubKey: s.finnhubKey, stockStream: s.stockStream, pollSecs: s.pollSecs, binance: s.binance, yahoo: s.yahoo };
+      },
+      (cfg) => {
+        const ids = cfg.ids;
+        clearTimeout(cfgTimer);
+        cfgTimer = window.setTimeout(() => {
         api.configure(cfg).catch((e) => toast(`Error al conectar las fuentes: ${e}`, "error"));
         const fresh = ids.filter((id) => !known.has(id) && id.startsWith("bn:"));
         if (fresh.length) api.snapshot(fresh).catch(() => {});
-        known = new Set(ids);
-      }, 250);
-    });
+          known = new Set(ids);
+        }, 250);
+      },
+    );
   });
 
   // UYU rates: on open, then whenever an opening (settings → fx.openTime) passed since the last fetch.
@@ -364,11 +410,11 @@ export async function start() {
   setInterval(() => {
     const d = fx();
     const failed = d && (d.dolarapi == null || d.erapi == null) && Date.now() - d.fetchedAt > 10 * 60_000;
-    if (!fxLoading() && (failed || isStale(d?.fetchedAt ?? null, new Date(), state.settings.fx.openTime))) refreshFx();
+    if (!fxBusy && (failed || isStale(d?.fetchedAt ?? null, new Date(), state.settings.fx.openTime))) refreshFx();
   }, 60_000);
 }
 
 /** The persisted document, for export. */
 export function exportState(): string {
-  return JSON.stringify(unwrap(state), null, 2);
+  return JSON.stringify(snapshot(state), null, 2);
 }

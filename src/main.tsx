@@ -1,16 +1,22 @@
-import { createEffect, For, Show } from "solid-js";
-import { render } from "solid-js/web";
+import { createRenderEffect, For, Show } from "solid-js";
+import { render } from "@solidjs/web";
 import { Grid } from "./Grid";
 import { Settings } from "./Settings";
 import { alertModal, calcOpen, page, ready, setState, start, state, toasts } from "./store";
 import { AlertsModal } from "./widgets/Alerts";
 import { CalculatorModal } from "./widgets/Converter";
+import type { Settings as SettingsState } from "./model";
 import { applyTheme } from "./themes";
 import { TitleBar } from "./TitleBar";
 import "./styles.css";
 
 function App() {
-  createEffect(() => applyTheme(JSON.parse(JSON.stringify(state.settings))));
+  // The theme is a DOM binding (CSS variables on <html>): a render effect writes it before the user effects run,
+  // so a chart that rebuilds on the same change already reads the new colors.
+  createRenderEffect(
+    () => JSON.parse(JSON.stringify(state.settings)) as SettingsState,
+    (s) => applyTheme(s),
+  );
   return (
     <>
       <TitleBar />

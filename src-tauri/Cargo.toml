@@ -1,6 +1,6 @@
 [package]
 name = "alphamarkets"
-version = "0.2.3"
+version = "0.2.4"
 description = "AlphaMarkets: panel de mercados en tiempo real"
 edition = "2021"
 
